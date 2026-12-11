@@ -9,11 +9,11 @@ Todo se hace desde el bot de Telegram **[@monitorwebsgh_bot](https://t.me/monito
    Si quieres ponerle nombre, escríbelo detrás: `midominio.com Mi tienda`.
 3. El bot contesta **✅ Añadida** y te dice si ahora mismo funciona.
 
-También puedes pulsar el botón **➕ Añadir web** y luego enviar la dirección.
+También puedes tocar **Menú** › /anadir y luego enviar la dirección.
 
 ## Ver tus webs y quitar una
 
-- Pulsa **📋 Mis webs** (o escribe `/webs`): sale cada web con 🟢 si funciona o 🔴 si está caída, el tiempo de respuesta
+- Toca **Menú** › /webs (o escribe `/webs`): sale cada web con 🟢 si funciona o 🔴 si está caída, el tiempo de respuesta
   y desde cuándo está así.
 - Debajo, por cada web, hay dos botones:
   - **✏️ Nombre**: el bot te pide el nombre nuevo; escríbelo y listo (o `/cancelar`).
@@ -22,7 +22,7 @@ También puedes pulsar el botón **➕ Añadir web** y luego enviar la direcció
 
 ## Comprobar ahora
 
-Pulsa **🔄 Comprobar ahora** (o `/comprobar`) y el bot revisa todas tus webs en el momento.
+Toca **Menú** › /comprobar (o escribe `/comprobar`) y el bot revisa todas tus webs en el momento.
 
 ## Avisos
 

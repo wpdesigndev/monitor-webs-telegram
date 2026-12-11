@@ -45,8 +45,8 @@ export default {
       await tg(env, 'setMyDescription', { description: `Te aviso por Telegram cuando una de tus webs deja de funcionar y cuando vuelve, con el tiempo que estuvo caída.
 
 • Envíame la dirección de una web para empezar a vigilarla.
-• 📋 Mis webs: el estado de cada una y un botón para quitarla.
-• 🔄 Comprobar ahora: las reviso al momento.
+• /webs: el estado de cada una, ponerles nombre o quitarlas.
+• /comprobar: las reviso al momento. Todos los comandos están en el botón Menú.
 
 Las compruebo cada 5 minutos. Solo tú ves tus webs.` });
       return text('Webhook: ' + JSON.stringify(hook));
@@ -182,7 +182,7 @@ async function handleUpdate(update, env) {
   if (msg === '🔄 Comprobar ahora') return checkNow(env, chat);
   // Cualquier texto que parezca una dirección se añade
   if (looksLikeUrl(msg.split(/\s+/)[0])) return addSite(env, chat, msg);
-  return send(env, chat, 'No te entendí. Envíame la dirección de una web para vigilarla, o usa los botones de abajo.', mainKeyboard());
+  return send(env, chat, 'No te entendí. Envíame la dirección de una web para vigilarla, o toca <b>Menú</b> para ver los comandos.', mainKeyboard());
 }
 
 async function handleCallback(q, env) {
@@ -223,8 +223,8 @@ async function help(env, chat, welcome) {
   return send(env, chat,
     (welcome ? '👋 <b>Hola.</b> Vigilo tus webs y te aviso aquí cuando se caen y cuando vuelven.\n\n' : '') +
     '• <b>Añadir una web:</b> envíame su dirección (por ejemplo <code>midominio.com</code>). Puedes poner un nombre detrás: <code>midominio.com Mi tienda</code>\n' +
-    '• <b>Ver tus webs, ponerles nombre (✏️) o quitarlas (🗑):</b> 📋 Mis webs (o /webs)\n' +
-    '• <b>Comprobar ahora:</b> 🔄 Comprobar ahora (o /comprobar)\n\n' +
+    '• <b>Ver tus webs, ponerles nombre (✏️) o quitarlas (🗑):</b> /webs\n' +
+    '• <b>Comprobar ahora:</b> /comprobar\n\nTodos los comandos están en el botón <b>Menú</b>, junto al campo de texto.\n\n' +
     `Las compruebo cada 5 minutos. Si una no responde en 3 intentos seguidos, te aviso 🔴, y cuando vuelve, ✅ con el tiempo que estuvo caída. Solo tú ves tus webs. Máximo ${max} webs.
 
 <a href="https://wpdesigndev.github.io/monitor-webs-telegram/privacidad.html">Privacidad</a>`,
@@ -238,7 +238,7 @@ async function addSite(env, chat, input) {
   if (!url) return send(env, chat, '❌ No entendí la dirección. Escríbela así: <code>midominio.com</code> o <code>https://midominio.com/</code>', mainKeyboard());
   const name = (rest.join(' ') || new URL(url).hostname.replace(/^www\./, '')).slice(0, 60);
   const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM subs WHERE chat_id = ?1').bind(chat).first('n');
-  if (count >= maxSites(env)) return send(env, chat, `Ya tienes ${count} webs, el máximo. Quita alguna en 📋 Mis webs.`, mainKeyboard());
+  if (count >= maxSites(env)) return send(env, chat, `Ya tienes ${count} webs, el máximo. Quita alguna en /webs.`, mainKeyboard());
 
   await env.DB.prepare('INSERT OR IGNORE INTO sites (url, since) VALUES (?1, ?2)').bind(url, now()).run();
   const site = await env.DB.prepare('SELECT * FROM sites WHERE url = ?1').bind(url).first();
@@ -315,8 +315,10 @@ async function checkNow(env, chat) {
 
 /* ---------------------------------------------------------------- utilidades */
 
+// Sin teclado fijo debajo del campo de texto: los comandos salen al tocar «Menú» (setMyCommands). remove_keyboard quita el
+// teclado de antes a quien todavía lo tenga. Los textos de los botones viejos se siguen entendiendo (BUTTONS).
 function mainKeyboard() {
-  return { keyboard: [[{ text: '📋 Mis webs' }, { text: '➕ Añadir web' }], [{ text: '🔄 Comprobar ahora' }]], resize_keyboard: true, is_persistent: true };
+  return { remove_keyboard: true };
 }
 
 async function setWaiting(env, chat, v) {
