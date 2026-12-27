@@ -6,6 +6,8 @@ Bot de Telegram que vigila tus webs y te avisa cuando se caen y cuando vuelven: 
   con el tiempo que estuvo caída.
 - Se comprueban cada 5 minutos desde Cloudflare Workers (gratis), así que avisa aunque se caiga el hosting.
 - Una web cuenta como caída si en 3 intentos seguidos (separados 5 s) no responde con un código 2xx/3xx.
+- Si contesta, pero con la página del filtro anti-robots del hosting («One moment, please…») en vez de con la web, avisa con 🟡.
+  No cuenta como caída: puede que las personas la vean bien.
 - Los datos (quién vigila qué) van en una base privada de Cloudflare D1, nunca en este repositorio.
 
 Cómo usarlo: [`COMO-AÑADIR-UNA-WEB.md`](COMO-A%C3%91ADIR-UNA-WEB.md) · Cómo instalar tu propio bot: [`bot/README.md`](bot/README.md) ·

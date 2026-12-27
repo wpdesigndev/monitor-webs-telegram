@@ -28,4 +28,5 @@ Toca **Menú** › /comprobar (o escribe `/comprobar`) y el bot revisa todas tus
 
 - 🔴 **Caída:** cuando una web no responde en 3 intentos seguidos. Te dice el motivo y desde qué hora.
 - ✅ **Vuelve:** cuando funciona otra vez, con el tiempo que estuvo caída.
+- 🟡 **Filtro:** cuando en vez de la web sale el filtro anti-robots del hosting. No está caída: ábrela para ver si tú entras.
 - Se comprueban cada 5 minutos. Cada persona ve solo sus webs (máximo 25).

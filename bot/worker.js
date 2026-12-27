@@ -4,6 +4,8 @@
  * - Cada persona añade sus webs desde el bot y recibe avisos solo de las suyas: 🔴 cuando se cae y ✅ cuando vuelve.
  * - Se comprueban cada 5 minutos (el cron corre cada minuto y en cada pasada mira una quinta parte de las webs).
  * - Una web cuenta como caída si en 3 intentos seguidos (separados 5 s) no responde con un código 2xx/3xx.
+ * - Si contesta, pero con la página del filtro anti-robots del hosting en vez de con la web, avisa con 🟡 (no es una caída:
+ *   puede que los visitantes la vean bien).
  *
  * Configuración (ver bot/README.md):
  *   D1:        binding DB
@@ -78,6 +80,9 @@ async function ensureSchema(env) {
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS users (
       chat_id INTEGER PRIMARY KEY, first_seen INTEGER NOT NULL, waiting TEXT)`),
   ]);
+  // Columna añadida después: si ya existe, D1 da error y no pasa nada
+  try { await env.DB.prepare('ALTER TABLE sites ADD COLUMN filtered INTEGER NOT NULL DEFAULT 0').run(); }
+  catch (e) { if (!/duplicate column/i.test(String(e?.message || e))) throw e; }
   schemaReady = true;
 }
 
@@ -90,8 +95,28 @@ function checkUrl(site, env) {
   return u.toString().replace('nocontar=', 'nocontar');
 }
 
+/** ¿Es la página «One moment, please…» del filtro anti-robots del hosting? Contesta 200, así que hay que mirar el texto. */
+function isFilterPage(html) {
+  return /<title>\s*One moment, please/i.test(html) || /Please wait while your request is being verified/i.test(html);
+}
+
+/** Solo el principio de la página (el filtro ocupa unos 12 KB): no hace falta bajarla entera. */
+async function readStart(r, max = 16384) {
+  if (!r.body || !/html/i.test(r.headers.get('content-type') || '')) { try { await r.body?.cancel(); } catch (_) {} return ''; }
+  const reader = r.body.getReader(), dec = new TextDecoder();
+  let out = '', n = 0;
+  while (n < max) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.length;
+    out += dec.decode(value, { stream: true });
+  }
+  try { await reader.cancel(); } catch (_) {}
+  return out;
+}
+
 async function probe(url, env, attempts = 3) {
-  let last = '';
+  let last = '', filtered = null;
   for (let i = 0; i < attempts; i++) {
     if (i) await sleep(5000);
     const t0 = Date.now();
@@ -101,14 +126,20 @@ async function probe(url, env, attempts = 3) {
         signal: AbortSignal.timeout(20000), cf: { cacheTtl: 0, cacheEverything: false },
       });
       const ms = Date.now() - t0;
-      try { await r.body?.cancel(); } catch (_) {}
-      if (r.status >= 200 && r.status < 400) return { ok: true, ms, detail: `${r.status} en ${ms} ms` };
+      const html = await readStart(r);
+      if (r.status >= 200 && r.status < 400) {
+        if (!isFilterPage(html)) return { ok: true, filtered: false, ms, detail: `${r.status} en ${ms} ms` };
+        filtered = { ok: true, filtered: true, ms, detail: 'contesta el filtro anti-robots, no la web' };
+        continue;
+      }
+      filtered = null;
       last = `error HTTP ${r.status}`;
     } catch (e) {
       last = e?.name === 'TimeoutError' ? 'no responde (20 s sin respuesta)' : `sin conexión (${String(e?.message || e).slice(0, 120)})`;
+      filtered = null;
     }
   }
-  return { ok: false, ms: null, detail: last };
+  return filtered || { ok: false, filtered: false, ms: null, detail: last };
 }
 
 async function runChecks(env, now) {
@@ -121,16 +152,19 @@ async function runChecks(env, now) {
 
   // Primero un intento para todas; las que fallan se reintentan (así caben más webs por pasada)
   const first = await Promise.all(sites.map(s => probe(s.url, env, 1)));
-  const results = await Promise.all(sites.map((s, i) => first[i].ok ? first[i] : probe(s.url, env, 2)));
+  const results = await Promise.all(sites.map((s, i) => first[i].ok && !first[i].filtered ? first[i] : probe(s.url, env, 2)));
 
   const ts = Math.floor(now.getTime() / 1000);
-  const updates = [], changed = [];
+  const updates = [], changed = [], filterChanged = [];
   sites.forEach((s, i) => {
     const r = results[i];
     const wasUp = !!s.up;
     if (r.ok !== wasUp) changed.push({ site: s, r, prevSince: s.since || ts });
-    updates.push(env.DB.prepare('UPDATE sites SET up = ?1, since = ?2, last_check = ?3, last_ms = ?4, last_error = ?5 WHERE id = ?6')
-      .bind(r.ok ? 1 : 0, r.ok !== wasUp ? ts : (s.since || ts), ts, r.ms, r.ok ? null : r.detail, s.id));
+    // Con la web caída no se sabe nada del filtro: se deja como estaba
+    const filt = r.ok ? r.filtered : !!s.filtered;
+    if (filt !== !!s.filtered) filterChanged.push({ site: s, filt });
+    updates.push(env.DB.prepare('UPDATE sites SET up = ?1, since = ?2, last_check = ?3, last_ms = ?4, last_error = ?5, filtered = ?7 WHERE id = ?6')
+      .bind(r.ok ? 1 : 0, r.ok !== wasUp ? ts : (s.since || ts), ts, r.ms, r.ok ? null : r.detail, s.id, filt ? 1 : 0));
   });
   await env.DB.batch(updates);
 
@@ -142,6 +176,22 @@ async function runChecks(env, now) {
         : `🔴 ${siteLabel(sub.name, site.url)}\nestá caída desde ${fmt(ts)} (hora de Cuba).\nMotivo: ${esc(r.detail)}\nTe aviso cuando vuelva.`;
       await send(env, sub.chat_id, msg);
     }
+  }
+
+  // Un solo mensaje por persona, aunque el filtro salte en todas sus webs a la vez
+  if (!filterChanged.length) return;
+  const byChat = new Map();
+  for (const { site, filt } of filterChanged) {
+    const { results: subs } = await env.DB.prepare('SELECT chat_id, name FROM subs WHERE site_id = ?1').bind(site.id).all();
+    for (const sub of subs) {
+      const c = byChat.get(sub.chat_id) || { on: [], off: [] };
+      c[filt ? 'on' : 'off'].push(siteLabel(sub.name, site.url));
+      byChat.set(sub.chat_id, c);
+    }
+  }
+  for (const [chat, c] of byChat) {
+    if (c.on.length) await send(env, chat, `🟡 Sale el filtro anti-robots del hosting («One moment, please…») en vez de la web:\n\n${c.on.join('\n')}\n\nNo está caída: puede que las personas la vean bien. Ábrela para comprobarlo.`);
+    if (c.off.length) await send(env, chat, `✅ Ya no sale el filtro anti-robots:\n\n${c.off.join('\n')}`);
   }
 }
 
@@ -225,7 +275,7 @@ async function help(env, chat, welcome) {
     '• <b>Añadir una web:</b> envíame su dirección (por ejemplo <code>midominio.com</code>). Puedes poner un nombre detrás: <code>midominio.com Mi tienda</code>\n' +
     '• <b>Ver tus webs, ponerles nombre (✏️) o quitarlas (🗑):</b> /webs\n' +
     '• <b>Comprobar ahora:</b> /comprobar\n\nTodos los comandos están en el botón <b>Menú</b>, junto al campo de texto.\n\n' +
-    `Las compruebo cada 5 minutos. Si una no responde en 3 intentos seguidos, te aviso 🔴, y cuando vuelve, ✅ con el tiempo que estuvo caída. Solo tú ves tus webs. Máximo ${max} webs.
+    `Las compruebo cada 5 minutos. Si una no responde en 3 intentos seguidos, te aviso 🔴, y cuando vuelve, ✅ con el tiempo que estuvo caída. Si en vez de la web sale el filtro anti-robots del hosting, te aviso 🟡. Solo tú ves tus webs. Máximo ${max} webs.
 
 <a href="https://wpdesigndev.github.io/monitor-webs-telegram/privacidad.html">Privacidad</a>`,
     mainKeyboard());
@@ -287,7 +337,8 @@ async function listSites(env, chat, editId) {
   } else {
     const down = results.filter(s => !s.up).length;
     body = (down ? `🔴 <b>${down === 1 ? '1 web caída' : down + ' webs caídas'}</b>` : '🟢 <b>Todas tus webs funcionan</b>') + '\n\n' +
-      results.map(s => `${s.up ? '🟢' : '🔴'} ${siteLabel(s.name, s.url)}\n` +
+      results.map(s => `${s.up ? (s.filtered ? '🟡' : '🟢') : '🔴'} ${siteLabel(s.name, s.url)}\n` +
+        (s.up && s.filtered ? 'sale el filtro anti-robots del hosting · ' : '') +
         (s.last_check ? (s.up ? `${s.last_ms != null ? s.last_ms + ' ms · ' : ''}funciona desde ${fmt(s.since)}` : `caída desde ${fmt(s.since)} · ${esc(s.last_error || '')}`) : 'pendiente de la primera comprobación')
       ).join('\n\n');
     kb = { inline_keyboard: [
@@ -308,7 +359,7 @@ async function checkNow(env, chat) {
   ).bind(chat).all();
   if (!results.length) return send(env, chat, 'Aún no vigilas ninguna web. Envíame una dirección para añadirla.', mainKeyboard());
   const rs = await Promise.all(results.map(s => probe(s.url, env, 1)));
-  const lines = results.map((s, i) => `${rs[i].ok ? '🟢' : '🔴'} <b>${esc(s.name)}</b>: ${esc(rs[i].detail)}`);
+  const lines = results.map((s, i) => `${rs[i].ok ? (rs[i].filtered ? '🟡' : '🟢') : '🔴'} <b>${esc(s.name)}</b>: ${esc(rs[i].detail)}`);
   return send(env, chat, '<b>Comprobación ahora:</b>\n' + lines.join('\n') +
     (rs.some(r => !r.ok) ? '\n\n(Si una falla, la vigilancia la reintenta 3 veces antes de avisarte.)' : ''), mainKeyboard());
 }

@@ -10,6 +10,8 @@ el hosting. Los datos (quién vigila qué) van en una base privada D1 de Cloudfl
 - **📋 Mis webs:** estado de cada una (🟢/🔴, tiempo de respuesta, desde cuándo) y botón 🗑 para quitarla.
 - **🔄 Comprobar ahora:** las comprueba en el momento.
 - Una web cuenta como caída si en 3 intentos seguidos (separados 5 s) no responde con un código 2xx/3xx.
+- Si contesta, pero con la página del filtro anti-robots del hosting («One moment, please…») en vez de con la web, avisa con 🟡.
+  No cuenta como caída: puede que las personas la vean bien.
 - Máximo 25 webs por persona (variable `MAX_SITES`). Solo webs públicas con dominio (nada de IPs ni redes internas).
 
 ## Ponerlo en marcha (una vez)
